@@ -1,0 +1,10 @@
+<library path="social_costmap_layer">
+  <class name="social_costmap_layer/SocialCostmapLayer"
+         type="social_costmap_layer::SocialCostmapLayer"
+         base_class_type="nav2_costmap_2d::Layer">
+    <description>
+      Social costmap layer implementing Kirby's Asymmetric Gaussian Function
+      for human proxemics-based cost inflation around detected humans.
+    </description>
+  </class>
+</library>
