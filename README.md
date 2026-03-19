@@ -2,7 +2,7 @@
 
 A Nav2 costmap2d plugin that implements **Kirby's Asymmetric Gaussian Function (AGF)** for proxemics-based social cost around humans. Instead of treating people as hard obstacles, the robot perceives a smooth discomfort field around each person — egg-shaped, oriented with the human's facing direction, and scaled by social comfort zones.
 
-
+![Social Costmap Layer](docs/screenshot.png)
 
 ---
 
