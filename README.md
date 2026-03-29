@@ -1,31 +1,34 @@
-# social_costmap_layer
 
-A Nav2 costmap2d plugin that implements **Kirby's Asymmetric Gaussian Function (AGF)** for proxemics-based social cost around humans. Instead of treating people as hard obstacles, the robot perceives a smooth discomfort field around each person — egg-shaped, oriented with the human's facing direction, and scaled by social comfort zones.
+
+# social_costmap_layer (ZED X Integrated Version)
+
+A Nav2 costmap2d plugin tailored specifically for the **ZED Camera ecosystem (`zed_msgs`)**. It implements **Kirby's Asymmetric Gaussian Function (AGF)** for proxemics-based social cost around humans. 
+
+Unlike standard implementations that use a static `velocity` or treat humans as hard obstacles, this plugin **directly subscribes to ZED's 3D Object Detection data (`zed_msgs/ObjectsStamped`)**. It dynamically adjusts the social discomfort field based on the human's real-time **walking speed** and actual **3D bounding box width (lateral dimension)**. 
+
+The robot perceives a smooth discomfort field around each person — egg-shaped when walking, perfectly circular when stationary, and scaled dynamically by social comfort zones.
 
 ![Social Costmap Layer](docs/screenshot.png)
 
 ---
 
-## How it works
+## Key Features & How it works
 
-For each detected human, the plugin computes a 2D discomfort field using the AGF from [Kirby 2010], parameterized as described in [Ribeiro & Macharet 2025]:
+For each detected human (`Label: "Person"`, `Tracking: OK`), the plugin computes a 2D discomfort field:
 
-- **σ_h = 0.5 m** — front reach  
-- **σ_s = 2/3 σ_h** — lateral reach  
-- **σ_r = 1/2 σ_h** — rear reach  
-- **v = 1.0 m/s** — velocity elongation applied even for static humans  
+1. **Dynamic Velocity Profiling:** It uses the ZED `velocity` vector to determine the walking speed (m/s) and orientation (yaw). The faster a person walks, the longer the forward cost field (`sigma_front`) stretches.
+2. **Stationary Fallback:** If a person's speed drops below `0.1 m/s`, the plugin gracefully falls back to a symmetric circular cost field around the person, avoiding erratic orientation snapping.
+3. **Dynamic Lateral Variance (`sigma_s`):** Instead of a fixed width, the side reach of the Gaussian curve is dynamically calculated using the actual 3D bounding box width (`dimensions_3d[1]`) from the ZED sensor, plus a base margin.
 
-The discomfort value ∈ [0, 1] is mapped to Nav2 cost ∈ [0, 252], keeping the layer below lethal (254) and inscribed (253) thresholds so the planner avoids high-cost cells but can still pass through if no other path exists.
-
-Human poses are consumed from a `geometry_msgs/PoseArray` topic, making the layer compatible with both static and dynamic humans as long as something publishes their poses.
+The discomfort value ∈ [0, 1] is mapped to Nav2 cost ∈ [0, 252], keeping the layer strictly as a *Soft Cost*. The planner avoids high-cost cells but will still pass through if no other path exists in a narrow corridor.
 
 ---
 
 ## Dependencies
 
-- ROS2 Humble  
+- ROS 2 Jazzy (Tested on Ubuntu 24.04)
 - `nav2_costmap_2d`  
-- `geometry_msgs`  
+- `zed_msgs`  *(Crucial requirement replacing standard geometry_msgs)*
 - `pluginlib`  
 
 ---
@@ -33,27 +36,21 @@ Human poses are consumed from a `geometry_msgs/PoseArray` topic, making the laye
 ## Installation
 
 ```bash
-# clone or copy into your workspace src
+# Navigate to your workspace src
 cd <your_ws>/src
 git clone <this_repo>   # or copy the social_costmap_layer folder
 
-# build
+# Build
 cd <your_ws>
-colcon build --packages-select social_costmap_layer
+colcon build --packages-select social_costmap_layer --symlink-install
 source install/setup.bash
 ```
 
 ---
 
-## Publishing human poses
+## Nav2 Configuration
 
-The plugin subscribes to a `geometry_msgs/PoseArray` topic. Any node that publishes human detections in that format works. 
-
----
-
-## Nav2 configuration
-
-Add `social_layer` to your costmap plugins in `navigation.yaml`. Place it **after** `inflation_layer` so the Gaussian shape is not overwritten by uniform inflation:
+Add `social_layer` to your costmap plugins in your `nav2_params.yaml`. Place it **after** `inflation_layer` so the Gaussian shape is not overwritten by uniform inflation.
 
 ```yaml
 local_costmap:
@@ -63,24 +60,11 @@ local_costmap:
       social_layer:
         plugin: "social_costmap_layer/SocialCostmapLayer"
         enabled: true
-        humans_topic: "/humans/poses"
+        objects_topic: "zed/zed_node/obj_det/objects"
         sigma_h: 0.5
-        sigma_s: 0.333
+        sigma_s_base: 0.2
         sigma_r: 0.25
-        velocity: 1.0
-
-global_costmap:
-  global_costmap:
-    ros__parameters:
-      plugins: ["static_layer", "obstacle_layer", "inflation_layer", "social_layer"]
-      social_layer:
-        plugin: "social_costmap_layer/SocialCostmapLayer"
-        enabled: true
-        humans_topic: "/humans/poses"
-        sigma_h: 0.5
-        sigma_s: 0.333
-        sigma_r: 0.25
-        velocity: 1.0
+        speed_factor: 2.0
 ```
 
 > **Important:** `social_layer` must come **after** `inflation_layer` in the plugins list. If placed before, the inflation layer will overwrite the Gaussian shape with a uniform rectangular cost field.
@@ -92,29 +76,27 @@ global_costmap:
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `enabled` | bool | `true` | Enable/disable the layer |
-| `humans_topic` | string | `/humans/poses` | PoseArray topic with human poses |
-| `sigma_h` | double | `0.5` | Front Gaussian variance (m) |
-| `sigma_s` | double | `0.333` | Side Gaussian variance (m) |
+| `objects_topic` | string | `zed/zed_node/obj_det/objects` | The ZED SDK Object Detection Topic |
+| `sigma_h` | double | `0.5` | Base front Gaussian variance (m) |
+| `sigma_s_base` | double | `0.2` | Base side margin (m). Final variance = `sigma_s_base + (human_3d_width / 2.0)` |
 | `sigma_r` | double | `0.25` | Rear Gaussian variance (m) |
-| `velocity` | double | `1.0` | Velocity elongation factor |
+| `speed_factor` | double | `2.0` | Multiplier for dynamic velocity elongation |
 
 ---
 
-## Tuning
+## Tuning Guide (Dynamic Behavior)
 
-To make the robot more strongly avoid personal space, increase the cost scale in `social_costmap_layer.cpp`:
+The final shape of the Gaussian curve is determined dynamically:
 
-```cpp
-// default — soft avoidance
-return static_cast<unsigned char>(gauss * 252.0);
+* **Forward Elongation:** `sigma_front = sigma_h + (human_speed_m_s * speed_factor * sigma_h)`
+  * *Tip:* Increase `speed_factor` (e.g., 3.0) if the robot gets too close to fast-walking individuals.
+* **Lateral Width:** `sigma_y = sigma_s_base + (zed_dimensions_3d[1] / 2.0)`
+  * *Tip:* If the robot freezes in narrow corridors, reduce `sigma_s_base` to `0.1` to allow tighter passes around standing humans.
 
-// stronger avoidance — mark inner zone as inscribed
-if (gauss > 0.8) return nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE; // 253
-if (gauss > 0.3) return static_cast<unsigned char>(gauss * 252.0);
-return 0;
+You can tune these parameters on-the-fly without rebuilding:
+```bash
+ros2 param set /local_costmap/local_costmap social_layer.speed_factor 3.0
 ```
-
-AGF parameters follow the values from Kirby [2010] for a stationary individual. Increasing `sigma_h` or `velocity` grows the egg forward; increasing `sigma_s` widens it laterally.
 
 ---
 
@@ -122,7 +104,6 @@ AGF parameters follow the values from Kirby [2010] for a stationary individual. 
 
 In RViz2, add a **Map** display and set the topic to:
 - `/local_costmap/costmap` — for local planner view  
-- `/global_costmap/costmap` — for global planner view  
 
 You should see egg-shaped cost blobs oriented with each human's facing direction. Color interpretation (default RViz costmap scheme):
 
@@ -132,11 +113,16 @@ You should see egg-shaped cost blobs oriented with each human's facing direction
 | Green | 1–127 | Low discomfort (Gaussian tail) |
 | Blue | 128–252 | High discomfort (Gaussian peak) |
 | Purple | 253 | Inscribed |
-| Red | 254 | Lethal |
+| Red | 254 | Lethal (Generated by Obstacle Layer, NOT this plugin) |
 
 ---
 
 ## References
 
 - R. Kirby, *Social Robot Navigation*, PhD Dissertation, CMU, 2010.  
-- C. C. G. Ribeiro and D. G. Macharet, *Beyond the Plane: A 3D Representation of Human Personal Space for Socially-Aware Robotics*, IEEE RO-MAN 2025.
+- C. C. G. Ribeiro and D. G. Macharet, *Beyond the Plane: A 3D Representation of Human Personal Space for Socially-Aware Robotics*, IEEE RO-MAN 2025. 
+- Adapted and optimized for ZED Camera 3D Tracking integrations.
+```
+
+---
+

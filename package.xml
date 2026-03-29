@@ -3,7 +3,7 @@
 <package format="3">
   <name>social_costmap_layer</name>
   <version>0.0.1</version>
-  <description>Nav2 costmap layer for social-aware navigation using Kirby AGF proxemics model.</description>
+  <description>Nav2 costmap layer for social-aware navigation directly using ZED Camera 3D Objects (Kirby AGF proxemics model).</description>
   <maintainer email="manu.moura.fs@gmail.com">Manuela</maintainer>
   <license>Apache-2.0</license>
 
@@ -11,8 +11,8 @@
 
   <depend>rclcpp</depend>
   <depend>nav2_costmap_2d</depend>
-  <depend>geometry_msgs</depend>
   <depend>pluginlib</depend>
+  <depend>zed_msgs</depend>
 
   <export>
     <build_type>ament_cmake</build_type>
